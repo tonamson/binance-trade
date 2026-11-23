@@ -184,6 +184,7 @@
           <button type="button" class="seg-btn active" data-hfilter="all">Tất cả</button>
           <button type="button" class="seg-btn" data-hfilter="warn">Có cảnh báo</button>
           <button type="button" class="seg-btn" data-hfilter="orders">Có lệnh chờ</button>
+          <button type="button" class="seg-btn" data-hfilter="dca">Có thể DCA</button>
         </div>
         <span id="row-count" class="row-count num"></span>
         <label class="check"><input id="hide-small" type="checkbox"> Ẩn dưới 1 USDT</label>
@@ -293,9 +294,23 @@
     <ul id="drawer-notes" class="notes"></ul>
     <figure id="drawer-chart" class="chart" hidden></figure>
 
+    <section id="drawer-signal-section" class="drawer-section" hidden>
+      <h3>Tín hiệu mua vào</h3>
+      <div class="signal-head">
+        <span id="signal-verdict" class="sig-pill">—</span>
+        <span id="signal-hint" class="signal-hint"></span>
+      </div>
+      <ul id="signal-reasons" class="signal-reasons"></ul>
+      <p id="signal-meta" class="dca-foot"></p>
+    </section>
+
     <section id="drawer-dca-section" class="drawer-section" hidden>
       <h3>Gợi ý DCA</h3>
       <div class="dca-controls">
+        <div id="dca-mode" class="seg-group" role="group" aria-label="Cách đặt mốc">
+          <button type="button" class="seg-btn active" data-dca-mode="support">Vùng hỗ trợ</button>
+          <button type="button" class="seg-btn" data-dca-mode="pct">% cố định</button>
+        </div>
         <div id="dca-target" class="seg-group" role="group" aria-label="Mục tiêu khi bán">
           <button type="button" class="seg-btn active" data-dca-target="0">Hòa vốn</button>
           <button type="button" class="seg-btn" data-dca-target="5">Lãi 5%</button>

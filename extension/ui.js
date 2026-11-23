@@ -35,6 +35,32 @@ const EXPLAIN = {
 };
 const SIDE = { BUY: 'Mua', SELL: 'Bán', FEE: 'Phí' };
 
+const VERDICT_LABEL = { buy: 'Có thể DCA', watch: 'Theo dõi', wait: 'Chờ' };
+const VERDICT_HINT = {
+  buy: 'Phe bán đã đuối. Có thể bắt đầu rải lệnh từ các mốc bên dưới.',
+  watch: 'Chưa rõ chiều. Theo dõi thêm, nếu mua thì chỉ thăm dò ở mốc sâu.',
+  wait: 'Phe bán đang mạnh, giá có thể còn giảm. Chờ thêm.',
+};
+const share = (x) => `${Math.round(x * 100)}%`;
+const REASON_TEXT = {
+  'bull-div': (r) => `Phân kỳ tăng CVD: giá tạo đáy thấp hơn (${fmtPrice(r.fromPrice)} → ${fmtPrice(r.toPrice)}) nhưng lực bán chủ động yếu đi.`,
+  'bear-div': (r) => `Phân kỳ giảm CVD: giá lên đỉnh cao hơn (${fmtPrice(r.fromPrice)} → ${fmtPrice(r.toPrice)}) nhưng lực mua chủ động yếu đi, giá dễ quay đầu giảm.`,
+  'failed-breakdown': (r) => `Failed breakdown: giá thủng hỗ trợ ${fmtPrice(r.level)} rồi đóng nến 4h quay lại phía trên, phe bán thất bại.`,
+  breakdown: (r) => `Giá vừa thủng hỗ trợ ${fmtPrice(r.level)} và chưa lấy lại được, có thể còn giảm tiếp.`,
+  breakout: (r) => `Giá vừa vượt kháng cự ${fmtPrice(r.level)} và giữ được, phe mua đang chủ động.`,
+  'failed-breakout': (r) => `Failed breakout: giá vượt ${fmtPrice(r.level)} rồi rơi lại phía dưới, dễ giảm về vùng thấp hơn.`,
+  'near-support': (r) => `Giá đang ở vùng hỗ trợ quanh ${fmtPrice(r.level)} (${
+    r.touches > 0 ? `${r.touches} lần chạm${r.heavy ? ', khối lượng dày' : ''}` : 'vùng khối lượng dày'}).`,
+  buyers: (r) => `24h qua ${share(r.buyShare)} khối lượng là lệnh mua chủ động, phe mua đang lấn át.`,
+  sellers: (r) => `24h qua ${share(1 - r.buyShare)} khối lượng là lệnh bán chủ động, phe bán đang lấn át.`,
+  'selling-weaker': (r) => `Lực bán yếu dần: tỷ lệ bán chủ động giảm từ ${share(r.from)} xuống ${share(r.to)}.`,
+  'selling-stronger': (r) => `Lực bán mạnh lên: tỷ lệ bán chủ động tăng từ ${share(r.from)} lên ${share(r.to)}.`,
+  'trend-up': () => 'Xu hướng ngày tăng: giá trên MA50 và MA50 đang đi lên.',
+  'trend-down': () => 'Xu hướng ngày giảm: giá dưới MA50 và MA50 đang đi xuống.',
+  'btc-weak': () => 'BTC đang ở trạng thái Chờ. Altcoin thường giảm theo, nên tín hiệu bị hạ xuống tối đa Theo dõi.',
+  'not-enough-data': () => 'Chưa đủ lịch sử giá để phân tích (cần ít nhất 40 nến 4h và 30 nến ngày).',
+};
+
 export function visibleRows(state) {
   const q = state.query.trim().toUpperCase();
   const byAsset = state.ordersSummary?.byAsset ?? {};
@@ -44,6 +70,7 @@ export function visibleRows(state) {
     .filter((r) => {
       if (state.holdingsFilter === 'warn') return r.warn.length > 0;
       if (state.holdingsFilter === 'orders') return (byAsset[r.asset]?.length ?? 0) > 0;
+      if (state.holdingsFilter === 'dca') return state.signals?.[r.asset]?.result?.verdict === 'buy';
       return true;
     })
     .sort((a, b) => sortNullLast(a, b, state.sort.key, state.sort.dir));
@@ -100,11 +127,13 @@ function holdingRow(r, state, colors) {
   const locked = state.balancesDetail?.locked?.[r.asset] ?? 0;
   const orderCount = state.ordersSummary?.byAsset?.[r.asset]?.length ?? 0;
   const chg = pct24h(r.price, state.open24h?.[r.asset + 'USDT']);
+  const verdict = r.balance > 0 ? state.signals?.[r.asset]?.result?.verdict : null;
 
   const coin = h('div', { class: 'coin' }, [
     h('span', { class: 'avatar', style: avatarStyle(color) }, r.asset.slice(0, 3)),
     h('div', { class: 'coin-meta' }, [
       h('b', {}, r.asset),
+      verdict ? h('span', { class: `tag sig-${verdict}`, title: VERDICT_HINT[verdict] }, VERDICT_LABEL[verdict]) : null,
       orderCount > 0 ? h('span', { class: 'tag ord' }, `${orderCount} lệnh chờ`) : null,
       ...r.warn.map((w) => h('span', { class: 'tag', title: EXPLAIN[w](r) }, BADGES[w](r))),
       movedOut(r)
@@ -179,6 +208,31 @@ function setStat(id, text, n, base = 'kpi-val num') {
   el.className = base + (n == null ? '' : ' ' + tone(n));
 }
 
+function renderSignal(state, asset) {
+  const entry = state.signals?.[asset];
+  const section = $('drawer-signal-section');
+  section.hidden = !entry && !state.signalsBusy;
+  if (section.hidden) return;
+
+  const pill = $('signal-verdict');
+  const result = entry?.result;
+  const verdict = result?.verdict ?? null;
+  pill.className = 'sig-pill' + (verdict ? ` sig-${verdict}` : '');
+  pill.textContent = verdict ? VERDICT_LABEL[verdict] : entry?.error ? 'Lỗi' : result ? 'Chưa đủ dữ liệu' : 'Đang phân tích…';
+  $('signal-hint').textContent = verdict ? VERDICT_HINT[verdict] : entry?.error ? `Không tải được dữ liệu nến: ${entry.error}` : '';
+
+  const reasons = result?.reasons ?? [];
+  $('signal-reasons').replaceChildren(...(result
+    ? reasons.length
+      ? reasons.map((r) => h('li', { class: r.tone === 'bull' || r.tone === 'bear' ? r.tone : '' }, REASON_TEXT[r.code]?.(r) ?? r.code))
+      : [h('li', {}, 'Không có tín hiệu nổi bật, thị trường đang đi ngang.')]
+    : []));
+
+  $('signal-meta').textContent = result?.candleTime
+    ? `Theo nến 4h đóng lúc ${fmtTime(result.candleTime + 1)} và nến ngày của Binance. Tín hiệu cho biết phe mua hay phe bán đang mạnh, không dự đoán chắc chắn giá. Không phải khuyến nghị đầu tư.`
+    : '';
+}
+
 /** Renders the DCA section and returns what the chart should draw, or null when there is nothing to suggest. */
 function renderDca(state, row, coinOrders) {
   const canPlan = row.avg != null && row.price != null && row.knownQty > 0 && row.costHeld > 0;
@@ -193,12 +247,20 @@ function renderDca(state, row, coinOrders) {
   for (const btn of $('dca-target').querySelectorAll('button')) {
     btn.classList.toggle('active', Number(btn.dataset.dcaTarget) === state.dcaTarget);
   }
+  for (const btn of $('dca-mode').querySelectorAll('button')) {
+    btn.classList.toggle('active', btn.dataset.dcaMode === state.dcaMode);
+  }
+  const zones = state.signals?.[row.asset]?.result?.ladder ?? [];
+  const bySupport = state.dcaMode === 'support' && zones.length > 0;
 
   // Only USDT-like quotes: their limit price is directly comparable to the USDT ladder.
   const buyOrders = coinOrders
     .filter((o) => o.side === 'BUY' && STABLES.has(o.quote) && o.price > 0 && o.remainingQty > 0)
     .map((o) => ({ price: o.price, amount: o.remainingQty * o.price }));
-  const plan = planDca({ qty: row.knownQty, cost: row.costHeld, price: row.price, amount, targetPct: state.dcaTarget, buyOrders });
+  const plan = planDca({
+    qty: row.knownQty, cost: row.costHeld, price: row.price, amount, targetPct: state.dcaTarget, buyOrders,
+    ...(bySupport ? { steps: [0], levels: zones.map((z) => ({ price: z.mid, touches: z.touches })) } : {}),
+  });
   const goal = state.dcaTarget === 0 ? 'hòa vốn' : `lãi ${state.dcaTarget}%`;
   const reached = plan.base.risePct <= 0;
 
@@ -226,7 +288,9 @@ function renderDca(state, row, coinOrders) {
       fmtPrice(r.price),
       r.source === 'order'
         ? h('span', { class: 'tag ord' }, 'Lệnh chờ')
-        : h('span', { class: 'dca-level-sub' }, r.dropPct < 0.05 ? 'Giá hiện tại' : fmtPct(-r.dropPct)),
+        : h('span', { class: 'dca-level-sub' }, r.source === 'support'
+          ? `${r.touches > 0 ? `Hỗ trợ · ${r.touches} lần chạm` : 'Vùng khối lượng dày'} · ${fmtPct(-r.dropPct)}`
+          : r.dropPct < 0.05 ? 'Giá hiện tại' : fmtPct(-r.dropPct)),
     ]),
     h('td', {}, `${fmtUsd(r.amount)} USDT`),
     h('td', {}, fmtPrice(r.avg)),
@@ -234,19 +298,23 @@ function renderDca(state, row, coinOrders) {
     h('td', {}, fmtPct(r.risePct)),
   ])));
 
-  const unknown = row.unknownQty > 0
+  // Same rule as the table badge: sub-1-USDT gaps are fee dust, not missing purchases.
+  const unknown = row.warn.includes('unknown')
     ? ` Chỉ tính trên ${fmtQty(row.knownQty)} ${row.asset} có giá vốn; ${fmtQty(row.unknownQty)} chưa rõ vốn không được tính.`
     : '';
+  const modeNote = state.dcaMode === 'support' && !bySupport
+    ? ' Chưa tìm được vùng hỗ trợ đủ mạnh trong khoảng 2–40% dưới giá hiện tại, nên đang dùng mốc % cố định.'
+    : '';
   $('dca-foot').textContent = 'Mỗi dòng giả định các mốc phía trên đã khớp. Đã tính phí 0,1% khi mua và khi bán.' +
-    unknown + ' Đây là phép tính tham khảo, không phải khuyến nghị đầu tư.';
+    modeNote + unknown + ' Đây là phép tính tham khảo, không phải khuyến nghị đầu tư.';
 
   if (reached) return null;
   const last = plan.rows.at(-1);
   return {
     // The current-price step coincides with the "now" line, so it is not drawn twice.
     levels: plan.rows
-      .filter((r) => r.source === 'step' && r.dropPct >= 0.05)
-      .map((r) => ({ price: r.price, label: `DCA ${fmtPct(-r.dropPct)}` })),
+      .filter((r) => (r.source === 'step' && r.dropPct >= 0.05) || r.source === 'support')
+      .map((r) => ({ price: r.price, label: `${r.source === 'support' ? 'Hỗ trợ' : 'DCA'} ${fmtPct(-r.dropPct)}` })),
     exit: last ? { price: last.target, label: `Bán ${fmtPrice(last.target)} = ${goal} sau DCA` } : null,
   };
 }
@@ -303,8 +371,9 @@ function renderDrawer(state, colors) {
   }
   $('drawer-notes').replaceChildren(...notes);
 
+  renderSignal(state, asset);
   const dca = renderDca(state, row, coinOrders);
-  const dcaKey = dca ? `${dca.levels.length}/${dca.exit?.price ?? ''}` : '';
+  const dcaKey = dca ? `${dca.levels.map((lv) => lv.price).join(',')}/${dca.exit?.price ?? ''}` : '';
 
   const chronological = pos?.history ?? [];
   const nextChartKey = `${asset}:${chronological.length}:${row.price ?? ''}:${coinOrders.map((o) => `${o.orderId}@${o.price}`).join(',')}:${dcaKey}`;

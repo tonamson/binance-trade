@@ -143,5 +143,15 @@ export function createClient({
       });
       return rows.map((k) => ({ minute: k[0], close: Number(k[4]) }));
     },
+
+    /** Public market data (no key needed). takerBuyQuote is the quote volume of aggressive buys. */
+    async candles(symbol, interval, limit) {
+      const rows = await request('/api/v3/klines', { symbol, interval, limit: String(limit) });
+      return rows.map((k) => ({
+        openTime: k[0], closeTime: k[6],
+        open: Number(k[1]), high: Number(k[2]), low: Number(k[3]), close: Number(k[4]),
+        volume: Number(k[5]), quoteVolume: Number(k[7]), takerBuyQuote: Number(k[10]),
+      }));
+    },
   };
 }

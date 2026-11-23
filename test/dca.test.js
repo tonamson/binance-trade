@@ -77,3 +77,16 @@ test('số tiền mặc định khoảng 1/4 vốn, làm tròn 2 chữ số, t�
   assert.equal(defaultDcaAmount(20), 10);
   assert.equal(defaultDcaAmount(0), 10);
 });
+
+test('mốc theo vùng hỗ trợ: mua đúng số tiền mỗi mốc tại giá hỗ trợ, xếp theo giá giảm dần', () => {
+  const plan = planDca({
+    qty: 1, cost: 100, price: 50, amount: 50, steps: [0], fee: 0,
+    levels: [{ price: 25, touches: 2 }, { price: 40, touches: 3 }],
+  });
+  assert.deepEqual(plan.rows.map((r) => [r.price, r.source]), [[50, 'step'], [40, 'support'], [25, 'support']]);
+  const [, mid] = plan.rows;
+  near(mid.amount, 50, 'amount');
+  near(mid.totalQty, 3.25, 'totalQty');
+  near(mid.dropPct, 20, 'dropPct');
+  assert.equal(mid.touches, 3);
+});

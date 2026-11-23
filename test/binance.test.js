@@ -136,6 +136,22 @@ test('định dạng kết quả', async () => {
   assert.equal(k.get('limit'), '1000');
 });
 
+test('candles trả nến đầy đủ kèm khối lượng mua chủ động, không cần ký', async () => {
+  const s = setup({
+    '/api/v3/klines': () => json([[14400000, '10', '12', '9', '11', '100', 28799999, '1050', 42, '60', '640', '0']]),
+  });
+  assert.deepEqual(await s.client.candles('ETHUSDT', '4h', 200), [{
+    openTime: 14400000, closeTime: 28799999, open: 10, high: 12, low: 9, close: 11,
+    volume: 100, quoteVolume: 1050, takerBuyQuote: 640,
+  }]);
+  const [c] = s.of('/api/v3/klines');
+  assert.equal(c.params.get('symbol'), 'ETHUSDT');
+  assert.equal(c.params.get('interval'), '4h');
+  assert.equal(c.params.get('limit'), '200');
+  assert.equal(c.params.get('signature'), null);
+  assert.equal(c.headers['X-MBX-APIKEY'], undefined);
+});
+
 test('accountBalances tách free, locked và total', async () => {
   const s = setup({
     '/api/v3/account': () => json({

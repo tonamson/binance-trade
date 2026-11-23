@@ -6,6 +6,7 @@ import { pickSymbols, estimateMinutes, syncTrades, syncPrices, makePriceAt, toTr
 import { buildOpenOrders, summarizeOpenOrders, visibleOrders } from './orders.js';
 import { tradesToCsv, download } from './export.js';
 import { openTicker } from './live.js';
+import { scanSignals, nextCandleClose, H4_MS } from './market.js';
 import { render, renderSettings, askConfirm } from './ui.js';
 
 const $ = (id) => document.getElementById(id);
@@ -34,6 +35,10 @@ const state = {
   drawerAsset: null,
   dcaTarget: 0,
   dcaAmount: null, // null = per-coin default from its cost
+  dcaMode: 'support', // 'support' = ladder on support zones, 'pct' = fixed % steps
+  signals: {}, // asset -> { result } | { error }
+  signalsAt: null, // when the last full scan finished
+  signalsBusy: false,
   keyWarning: false,
   keyError: null,
   keyBusy: false,
@@ -61,6 +66,9 @@ let ticker = null;
 let tickerKey = '';
 let repaintQueued = false;
 let lastFocusEl = null;
+let signalTimer = null;
+// Candles are public market data: a key-less client keeps them working in demo mode too.
+const market = createClient({});
 const store = globalThis.chrome?.storage?.local;
 
 const update = () => render(state, visibleOrders);
@@ -121,6 +129,42 @@ function stopPrices() {
   state.live = false;
 }
 
+// ---------- buy-timing signals ----------
+
+function scheduleSignals() {
+  clearTimeout(signalTimer);
+  // A minute after the 4h close, so Binance has finalised the candle.
+  signalTimer = setTimeout(() => refreshSignals(), nextCandleClose(Date.now()) - Date.now() + 60_000);
+}
+
+/** Rescans every held coin once per closed 4h candle; coins that appear later are scanned on their own. */
+async function refreshSignals() {
+  if (state.signalsBusy) return;
+  const lastClose = nextCandleClose(Date.now()) - H4_MS;
+  const assets = state.rows.filter((r) => r.balance > 0 && r.price != null).map((r) => r.asset);
+  const fresh = state.signalsAt != null && state.signalsAt >= lastClose;
+  const todo = fresh ? assets.filter((a) => !state.signals[a]) : assets;
+  if (todo.length === 0) return scheduleSignals();
+
+  state.signalsBusy = true;
+  update();
+  try {
+    await scanSignals({
+      api: market,
+      assets: todo,
+      onResult: (asset, entry) => {
+        state.signals = { ...state.signals, [asset]: entry };
+        update();
+      },
+    });
+    if (!fresh) state.signalsAt = Date.now();
+  } finally {
+    state.signalsBusy = false;
+    update();
+    scheduleSignals();
+  }
+}
+
 async function getExchange() {
   exchange ??= await api.exchangeInfo();
   return exchange;
@@ -158,6 +202,7 @@ async function refresh() {
   }
   recompute(tradeRows, priceRows);
   update();
+  refreshSignals();
 }
 
 async function runSync(full) {
@@ -256,6 +301,9 @@ async function removeKey() {
   state.openOrders = [];
   state.ordersSummary = summarizeOpenOrders([]);
   state.drawerAsset = null;
+  clearTimeout(signalTimer);
+  state.signals = {};
+  state.signalsAt = null;
   Object.assign(state, { apiKey: '', hasKey: false, keyWarning: false, screen: 'setup', keyError: null });
   $('settings').close();
   update();
@@ -392,6 +440,10 @@ function wire() {
   $('dca-target').addEventListener('click', (e) => {
     const t = e.target.closest('[data-dca-target]')?.dataset.dcaTarget;
     if (t != null) { state.dcaTarget = Number(t); update(); }
+  });
+  $('dca-mode').addEventListener('click', (e) => {
+    const m = e.target.closest('[data-dca-mode]')?.dataset.dcaMode;
+    if (m) { state.dcaMode = m; update(); }
   });
   $('dca-amount').addEventListener('input', (e) => {
     const n = Number(e.target.value);
@@ -535,6 +587,7 @@ async function bootDemo() {
     state.lastSyncedAt = null;
   }
   update();
+  if (view !== 'empty') refreshSignals();
 }
 
 async function boot() {

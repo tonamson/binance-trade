@@ -10,11 +10,12 @@ export const TRADE_FEE = 0.001; // Binance Spot standard taker/maker fee
  * @param price      current USDT price
  * @param amount     USDT to spend at each suggested step
  * @param targetPct  profit wanted on total cost after selling (0 = break even)
+ * @param levels     [{ price, touches }] support zones, each bought with `amount` like a step
  * @param buyOrders  [{ price, amount }] open USDT-quoted BUY orders, merged into the ladder with their own amounts
  * @param fee        fraction charged on every buy and the final sell
  */
 export function planDca({
-  qty, cost, price, amount, targetPct = 0, steps = DCA_STEPS, buyOrders = [], fee = TRADE_FEE,
+  qty, cost, price, amount, targetPct = 0, steps = DCA_STEPS, levels = [], buyOrders = [], fee = TRADE_FEE,
 }) {
   if (!(qty > 0) || !(cost > 0) || !(price > 0)) return null;
 
@@ -28,14 +29,15 @@ export function planDca({
   const baseExit = exit(baseAvg);
   const base = { avg: baseAvg, ...baseExit, risePct: rise(baseExit.target, price) };
 
-  const levels = [
+  const ladder = [
     ...steps.map((pct) => ({ price: price * (1 - pct / 100), amount, source: 'step' })),
+    ...levels.filter((lv) => lv.price > 0).map((lv) => ({ price: lv.price, amount, touches: lv.touches, source: 'support' })),
     ...buyOrders.filter((o) => o.price > 0 && o.amount > 0).map((o) => ({ ...o, source: 'order' })),
   ].sort((a, b) => b.price - a.price);
 
   let totalQty = qty;
   let totalCost = cost;
-  const rows = levels.map((lv) => {
+  const rows = ladder.map((lv) => {
     const boughtQty = (lv.amount / lv.price) * (1 - fee);
     totalQty += boughtQty;
     totalCost += lv.amount;
@@ -46,6 +48,7 @@ export function planDca({
       dropPct: (1 - lv.price / price) * 100,
       amount: lv.amount,
       source: lv.source,
+      touches: lv.touches ?? null,
       boughtQty, totalQty, totalCost, avg, breakEven, target,
       risePct: rise(target, lv.price),
     };
